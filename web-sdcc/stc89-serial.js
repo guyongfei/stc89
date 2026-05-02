@@ -180,7 +180,9 @@ class RxQueue {
     while (this.buf.length < n) {
       if (this._err) throw this._err;
       if (Date.now() > deadline) throw new Error("read timeout");
-      await sleep(10);
+      /** 差尾几个字节时缩短轮询间隔，便于 CH340 尾包一到就读走 */
+      const shortage = n - this.buf.length;
+      await sleep(shortage <= 8 ? 3 : 10);
     }
     const out = this.buf.subarray(0, n);
     this.buf = this.buf.subarray(n);
@@ -380,10 +382,14 @@ export class Stc89WebSerial {
     );
   }
 
+  /**
+   * 握手两阶段波特常相同（如 19200），跳过重开时仍要让 _pump 合并块，并避免与下一帧读竞态。
+   */
   async _setBaud(baud) {
     if (!this.port) throw new Error("port not open");
     if (this.currentBaud === baud) {
       this._trace(`_setBaud: 已是 ${baud}，跳过重开`);
+      await sleep(8);
       return;
     }
     this._trace(`_setBaud: 关闭并重开为 ${baud} baud`);
@@ -398,6 +404,17 @@ export class Stc89WebSerial {
     this.currentBaud = baud;
     await this._attachStreams();
     this._trace(`_setBaud: 完成，当前 baudRate=${this.port.baudRate ?? "?"}`);
+  }
+
+  /**
+   * 主机已收齐一帧、尚未发下一包时，MCU 不应再吐数据；RX 残留多为 CH340 分包/噪声，不清会错位到下一帧。
+   * 先短暂等待再清，避免尾字节刚进 USB 队列就被当成「残留」误清。
+   */
+  async _drainHandshakeGap(ctx) {
+    await sleep(15);
+    if (!this.rx || !this.rx.buf.length) return;
+    const n = this.rx.clear();
+    this._trace(`${ctx}: 静默期丢弃 RX ${n} 字节`);
   }
 
   async writePacket(packetData) {
@@ -439,7 +456,9 @@ export class Stc89WebSerial {
         }
         packet = u8concat(packet, await this.rx.readN(1, timeoutMs));
         if (packet[2] !== PACKET_MCU) {
-          this._trace(`readPacket: 方向字节 0x${packet[2].toString(16).toUpperCase()} 非 68`);
+          this._trace(
+            `readPacket: 方向字节 0x${packet[2].toString(16).toUpperCase().padStart(2, "0")} 非 68`,
+          );
           this._dump(packet, true);
           throw new StcFramingError("incorrect packet direction magic");
         }
@@ -453,26 +472,17 @@ export class Stc89WebSerial {
       }
       const maxBulkMs = Math.max(35000, timeoutMs * 6);
       /**
-       * 小包：CH340+Web Serial 常把 60 字节帧拆成「54+尾」；单次 readN(55) 在尾字节极晚到时 UI 长时间无输出。
-       * 先 readN(rest-1)（若已有 54 字节会立刻返回），再为最后一字节单独给 ≥25s，避免与「整帧总时限」混在一起算死。
-       * 大包仍用 readNIdle。
+       * 小包：一次 readN(rest) 从队列连续取齐，避免「先 54 再 1」在部分 CH340/Web Serial 上分两次读时尾字节永远不进第二段等待（日志卡在「单独等尾字节」）。
+       * 时限给足（≥30s），由整段总超时控制。
        */
       const smallFrame = rest <= 768;
       if (smallFrame) {
-        const bulkDeadline = Math.min(maxBulkMs, Math.max(18000, timeoutMs * 6));
-        const tailOnlyMs = 25000;
+        const bulkMs = Math.min(maxBulkMs, Math.max(30000, timeoutMs * 8));
         this._trace(
-          rest === 1
-            ? `readPacket: 剩余 1 字节（尾段最长 ${tailOnlyMs}ms）；当前 RX 队列 ${this.rx.buf.length} 字节`
-            : `readPacket: 剩余 ${rest} 字节 — 先读前 ${rest - 1} 字节（最长 ${bulkDeadline}ms）再单独等最后 1 字节（${tailOnlyMs}ms）；当前 RX ${this.rx.buf.length} 字节`,
+          `readPacket: 剩余 ${rest} 字节 — 一次读满（最长 ${bulkMs}ms）；当前 RX ${this.rx.buf.length} 字节`,
         );
-        if (rest === 1) {
-          packet = u8concat(packet, await this.rx.readN(1, tailOnlyMs));
-        } else {
-          packet = u8concat(packet, await this.rx.readN(rest - 1, bulkDeadline));
-          this._trace("readPacket: 前段已齐，单独等待尾字节…");
-          packet = u8concat(packet, await this.rx.readN(1, tailOnlyMs));
-        }
+        packet = u8concat(packet, await this.rx.readN(rest, bulkMs));
+        this._trace(`readPacket: 已收齐帧体 ${rest} 字节`);
       } else {
         const idleMs = Math.min(5000, Math.max(1200, Math.min(timeoutMs, 3500)));
         this._trace(`readPacket: 剩余 ${rest} 字节 — readNIdle idle=${idleMs}ms`);
@@ -648,6 +658,7 @@ export class Stc89WebSerial {
     await this._setBaud(this.baudTransfer);
     let response = await this.readPacket(tmo);
     await this._setBaud(this.baudHandshake);
+    await this._drainHandshakeGap("handshake 8F 应答后");
     if (response[0] !== 0x8f) {
       this._trace(`handshake: 期望 8F 应答首字节，实际 0x${response[0].toString(16)}`);
       throw new StcProtocolError("incorrect magic in handshake packet (8F)");
@@ -661,6 +672,7 @@ export class Stc89WebSerial {
     await this._setBaud(this.baudTransfer);
     response = await this.readPacket(tmo);
     await this._setBaud(this.baudHandshake);
+    await this._drainHandshakeGap("handshake 8E 应答后");
     if (response[0] !== 0x8e) {
       this._trace(`handshake: 期望 8E 应答首字节，实际 0x${response[0].toString(16)}`);
       throw new StcProtocolError("incorrect magic in handshake packet (8E)");
@@ -675,6 +687,7 @@ export class Stc89WebSerial {
       if (response[0] !== 0x80) {
         throw new StcProtocolError("incorrect magic in handshake packet (80)");
       }
+      await this._drainHandshakeGap(`handshake ping ${i + 1}/4 应答后`);
     }
     this.log("握手完成。");
     this._trace("handshake: 全部完成");
