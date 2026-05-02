@@ -1,7 +1,9 @@
 /**
- * STC89 ISP 子集（与 stc89.py / stcgal Stc89Protocol 帧格式一致）：连接、握手、擦除。
+ * STC89 ISP 子集（与 stc89.py / stcgal Stc89Protocol 帧格式一致）：连接、握手、擦除、烧写。
  * 依赖 Web Serial API（Chromium 系，且须 localhost 或 HTTPS）。
  */
+
+const PROGRAM_BLOCKSIZE = 128;
 
 const PACKET_START = new Uint8Array([0x46, 0xb9]);
 const PACKET_END = 0x16;
@@ -9,13 +11,13 @@ const PACKET_MCU = 0x68;
 const PACKET_HOST = 0x6a;
 
 const MCU_BY_MAGIC = new Map([
-  [0xf001, { name: "STC89C51RC/LE51RC", codeSize: 4096 }],
-  [0xf002, { name: "STC89C52RC/LE52RC", codeSize: 8192 }],
-  [0xf004, { name: "STC89C53RC/LE53RC", codeSize: 14336 }],
-  [0xf006, { name: "STC89C06RC/LE06RC", codeSize: 6144 }],
-  [0xf007, { name: "STC89C07RC/LE07RC", codeSize: 7168 }],
-  [0xf00a, { name: "STC89C10RC/LE10RC", codeSize: 10240 }],
-  [0xf00c, { name: "STC89C12RC/LE12RC", codeSize: 12288 }],
+  [0xf001, { name: "STC89C51RC/LE51RC", codeSize: 4096, eepromSize: 10240 }],
+  [0xf002, { name: "STC89C52RC/LE52RC", codeSize: 8192, eepromSize: 6144 }],
+  [0xf004, { name: "STC89C53RC/LE53RC", codeSize: 14336, eepromSize: 0 }],
+  [0xf006, { name: "STC89C06RC/LE06RC", codeSize: 6144, eepromSize: 8192 }],
+  [0xf007, { name: "STC89C07RC/LE07RC", codeSize: 7168, eepromSize: 7168 }],
+  [0xf00a, { name: "STC89C10RC/LE10RC", codeSize: 10240, eepromSize: 4096 }],
+  [0xf00c, { name: "STC89C12RC/LE12RC", codeSize: 12288, eepromSize: 2048 }],
 ]);
 
 function u8concat(a, b) {
@@ -27,6 +29,103 @@ function u8concat(a, b) {
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/** Intel HEX 行体校验（与 stcgal ihex 一致） */
+function _ihexLineChecksum(body) {
+  let s = 0;
+  for (let i = 0; i < body.length; i++) s += body[i];
+  return (-s) & 0xff;
+}
+
+/** @param {Map<number, Uint8Array>} areas */
+function _ihexInsert(areas, istart, idata) {
+  const iend = istart + idata.length;
+  let areaStart = null;
+  for (const [start, blob] of areas.entries()) {
+    const end = start + blob.length;
+    if (istart >= start && istart <= end) {
+      areaStart = start;
+      break;
+    }
+  }
+  if (areaStart == null) {
+    areas.set(istart, Uint8Array.from(idata));
+    return;
+  }
+  const blob = areas.get(areaStart);
+  const head = blob.subarray(0, istart - areaStart);
+  const tail = blob.subarray(iend - areaStart);
+  const out = new Uint8Array(head.length + idata.length + tail.length);
+  out.set(head, 0);
+  out.set(idata, head.length);
+  out.set(tail, head.length + idata.length);
+  areas.set(areaStart, out);
+}
+
+/** @param {Map<number, Uint8Array>} areas */
+function _ihexExtract(areas, start = 0) {
+  let maxEnd = start;
+  for (const [addr, data] of areas.entries()) {
+    if (addr >= start) maxEnd = Math.max(maxEnd, addr + data.length);
+  }
+  const result = new Uint8Array(Math.max(0, maxEnd - start));
+  for (const [addr, data] of areas.entries()) {
+    if (addr < start) continue;
+    const off = addr - start;
+    result.set(data, off);
+  }
+  return result;
+}
+
+function _hexDecodeAscii(hexAscii) {
+  const clean = hexAscii.replace(/\s/g, "");
+  if (clean.length % 2 !== 0) throw new Error("Invalid hex length");
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+/**
+ * 解析 Intel HEX 文本为连续二进制（与 stcgal ihex 对 00/01/02/03/04/05 的处理一致）。
+ * @param {string} text
+ * @returns {Uint8Array}
+ */
+export function parseIntelHex(text) {
+  const areas = new Map();
+  const lines = text.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.charAt(0) !== ":") continue;
+    const bytes = _hexDecodeAscii(line.slice(1));
+    if (bytes.length < 5) throw new Error("Intel HEX line too short");
+    const len = bytes[0];
+    const addr = (bytes[1] << 8) | bytes[2];
+    const recType = bytes[3];
+    const data = bytes.subarray(4, 4 + len);
+    const cs = bytes[4 + len];
+    const body = bytes.subarray(0, 4 + len);
+    if (_ihexLineChecksum(body) !== cs) throw new Error("Intel HEX checksum mismatch");
+    if (recType === 0x00) {
+      _ihexInsert(areas, addr, data);
+    } else if (recType === 0x01) {
+      break;
+    } else if (recType === 0x02) {
+      /* stcgal 仅记录 mode，数据地址仍用记录内 16 位地址 */
+    } else if (recType === 0x03) {
+      /* start segment address */
+    } else if (recType === 0x04) {
+      /* linear address — stcgal 对 type 00 也不加 base，此处保持一致 */
+    } else if (recType === 0x05) {
+      /* start linear address */
+    } else {
+      throw new Error(`Unsupported Intel HEX record type 0x${recType.toString(16)}`);
+    }
+  }
+  return _ihexExtract(areas, 0);
 }
 
 class StcFramingError extends Error {}
@@ -175,6 +274,9 @@ export class Stc89WebSerial {
     this.mcuBslVersion = "";
     this.modelName = "";
     this.codeSize = 0;
+    this.eepromSize = 0;
+    /** 状态包 option 字节，烧写末尾 program_options 使用 */
+    this.msr = 0;
     this.cpu6t = false;
     /** 由 requestAbortConnect() 置位，connect/pulse 轮询后抛出 ConnectAbortedError */
     this._abortConnect = false;
@@ -211,7 +313,9 @@ export class Stc89WebSerial {
 
   async _txWrite(data) {
     const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
-    this._byteLine("TX", u8);
+    // pulse() 每 ~30ms 发单字节 0x7F，字节日志会刷屏；其它 TX 仍照常记录
+    const isIspPulseByte = u8.length === 1 && u8[0] === 0x7f;
+    if (!isIspPulseByte) this._byteLine("TX", u8);
     await this.writer.write(u8);
   }
 
@@ -259,6 +363,7 @@ export class Stc89WebSerial {
     });
     this.currentBaud = this.baudHandshake;
     await this._attachStreams();
+    await sleep(30);
     this._trace(
       `open: 已打开 readable/writable 泵已启动；实际 baudRate=${port.baudRate ?? "?"}` +
         "（若 COM 对但无数据，优先查 RX/TX 是否交叉、GND、以及冷启动时机）",
@@ -354,6 +459,12 @@ export class Stc89WebSerial {
   async pulse() {
     let n7f = 0;
     const logEvery = 120;
+    /**
+     * stc89.py：write(0x7F) → sleep(0.03) → 立刻 inWaiting()，无数据则马上再发，约 30ms+ 一轮。
+     * 若此处对首字节 readN(1, 200)，无 RX 时会空等 200ms，0x7F 过稀（~4/s），部分板子/CH340 下难进 ISP。
+     * 用短超时 + 与 sleep 合计约一帧时间，贴近 pyserial 节奏。
+     */
+    const peekFirstByteMs = 45;
     for (;;) {
       if (this._abortConnect) throw new ConnectAbortedError();
       await this._txWrite(new Uint8Array([0x7f]));
@@ -365,7 +476,7 @@ export class Stc89WebSerial {
       }
       await sleep(30);
       try {
-        const peek = await this.rx.readN(1, 200);
+        const peek = await this.rx.readN(1, peekFirstByteMs);
         this._trace(`pulse: 收到首字节 0x${peek[0].toString(16).toUpperCase().padStart(2, "0")}（已推回缓冲区，接着读完整帧）`);
         this.rx.unshift(peek);
         break;
@@ -434,6 +545,7 @@ export class Stc89WebSerial {
 
   _initFromStatus() {
     const sp = this.statusPacket;
+    this.msr = sp[19];
     this.mcuMagic = readU16BE(sp, 20);
     this.cpu6t = !(sp[19] & 1);
     const cpuT = this.cpu6t ? 6.0 : 12.0;
@@ -450,9 +562,11 @@ export class Stc89WebSerial {
     if (known) {
       this.modelName = known.name;
       this.codeSize = known.codeSize;
+      this.eepromSize = known.eepromSize ?? 0;
     } else {
       this.modelName = "UNKNOWN";
       this.codeSize = 0;
+      this.eepromSize = 0;
     }
     this.log(
       `型号: ${this.modelName}  Magic: 0x${this.mcuMagic.toString(16).toUpperCase().padStart(4, "0")}` +
@@ -542,6 +656,108 @@ export class Stc89WebSerial {
       throw new StcProtocolError("incorrect magic in erase packet");
     }
     this.log("擦除完成。");
+  }
+
+  /**
+   * 按 stc89.py / Stc89Protocol：握手后整片写入（128 字节/块）并校验应答。
+   * @param {Uint8Array} data 已对齐、长度与擦除范围一致
+   */
+  async programFlash(data) {
+    const tmo = this._defaultReadTimeout ?? 15000;
+    const n = data.length;
+    this._trace(`programFlash: ${n} bytes, block=${PROGRAM_BLOCKSIZE}`);
+    this.log(`写入 Flash（${n} 字节）…`);
+    for (let i = 0; i < n; i += PROGRAM_BLOCKSIZE) {
+      const pkt = new Uint8Array(PROGRAM_BLOCKSIZE + 7);
+      pkt[0] = 0;
+      pkt[1] = 0;
+      pkt[2] = 0;
+      pkt.set(packU16BE(i), 3);
+      pkt.set(packU16BE(PROGRAM_BLOCKSIZE), 5);
+      const slice = data.subarray(i, i + PROGRAM_BLOCKSIZE);
+      pkt.set(slice, 7);
+      let csum = 0;
+      for (let j = 7; j < pkt.length; j++) csum += pkt[j];
+      csum &= 0xff;
+      await this.writePacket(pkt);
+      const response = await this.readPacket(tmo);
+      if (!response.length || response[0] !== 0x80) {
+        throw new StcProtocolError("incorrect magic in write packet");
+      }
+      if (response.length < 2 || response[1] !== csum) {
+        throw new StcProtocolError("verification checksum mismatch");
+      }
+    }
+    this.log("写入 Flash 完成。");
+  }
+
+  async programOptions() {
+    const tmo = this._defaultReadTimeout ?? 15000;
+    this._trace(`programOptions: msr=0x${(this.msr & 0xff).toString(16)}`);
+    this.log("写入选项字节…");
+    const pkt = new Uint8Array([0x8d, this.msr & 0xff, 0xff, 0xff, 0xff]);
+    await this.writePacket(pkt);
+    const response = await this.readPacket(tmo);
+    if (!response.length || response[0] !== 0x8d) {
+      throw new StcProtocolError("incorrect magic in option packet");
+    }
+    this.log("选项字节已写入。");
+  }
+
+  /**
+   * 与 stc89.py run_program 一致：截断/补 FF 对齐 512、握手、按镜像长度擦除、写入、写选项、断开。
+   * @param {Uint8Array} bindata
+   * @param {number | null} codeSizeOverride 非空时 EEPROM 容量按 0 处理（仅按该代码区截断）
+   */
+  async runProgram(bindata, codeSizeOverride) {
+    const codeSize =
+      codeSizeOverride != null && codeSizeOverride > 0 ? codeSizeOverride : this.codeSize;
+    const eeSize = codeSizeOverride != null && codeSizeOverride > 0 ? 0 : this.eepromSize;
+    if (!codeSize) {
+      throw new StcProtocolError(
+        `未知 Magic 0x${this.mcuMagic.toString(16).toUpperCase().padStart(4, "0")}，请在页面填写「代码区字节数」后再烧写。`,
+      );
+    }
+    let buf = bindata instanceof Uint8Array ? bindata : new Uint8Array(bindata);
+    if (buf.length > codeSize) {
+      this.log("警告: 镜像长度超过代码区，可能已进入 EEPROM 段（与 stcgal 行为一致）。");
+    }
+    if (buf.length > codeSize + eeSize) {
+      this.log("警告: 镜像过长已截断至 代码区+EEPROM。");
+      buf = buf.subarray(0, codeSize + eeSize);
+    }
+    const rem = buf.length % 512;
+    if (rem !== 0) {
+      const pad = 512 - rem;
+      const next = new Uint8Array(buf.length + pad);
+      next.set(buf);
+      next.fill(0xff, buf.length);
+      buf = next;
+    }
+    this._trace(`runProgram: 最终镜像 ${buf.length} 字节（含 512 对齐填充）`);
+    try {
+      await this.handshake();
+      await this.eraseFlash(buf.length);
+      await this.programFlash(buf);
+      await this.programOptions();
+    } finally {
+      try {
+        await this.disconnect();
+      } catch (_) {}
+    }
+  }
+
+  /**
+   * @param {string} hexText Intel HEX 文本
+   * @param {number | null} codeSizeOverride
+   */
+  async runProgramFromHexText(hexText, codeSizeOverride) {
+    const raw = parseIntelHex(hexText);
+    if (!raw.length) {
+      throw new Error("Intel HEX 解析结果为空，请检查文件内容。");
+    }
+    this.log(`已解析 Intel HEX：${raw.length} 字节。`);
+    await this.runProgram(raw, codeSizeOverride);
   }
 
   async disconnect() {

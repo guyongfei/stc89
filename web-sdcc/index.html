@@ -111,12 +111,34 @@
       border-color: #a1a1aa;
     }
     .btn-secondary:hover { background: #f4f4f5; }
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    label.file-pick {
+      display: inline-block;
+      padding: 0.5rem 1rem;
+      font-size: 0.875rem;
+      border-radius: 0.375rem;
+      border: 1px solid #a1a1aa;
+      background: #fff;
+      color: #27272a;
+      cursor: pointer;
+    }
+    label.file-pick:hover { background: #f4f4f5; }
   </style>
 </head>
 <body>
   <h1>SDCC → Intel HEX（8051 / MCS-51）</h1>
   <p class="hint">
-    在浏览器里编辑 C 源码，由本机 <code>python server.py</code> 调用已安装的 <code>sdcc</code> 编译；产物为 <code>.ihx</code>（Intel HEX，可直接给多数烧录工具使用）。下方 <strong>Web Serial</strong> 擦除流程与仓库根目录 <code>stc89.py -e</code> 一致，需 Chromium 系浏览器且通过本页同源地址打开（不要用 <code>file://</code>）。
+    在浏览器里编辑 C 源码，由本机 <code>python server.py</code> 调用已安装的 <code>sdcc</code> 编译；产物为 <code>.ihx</code>（Intel HEX，可直接给多数烧录工具使用）。下方 <strong>Web Serial</strong> 与 <code>stc89.py</code> 一致：可<strong>擦除</strong>或<strong>烧写</strong>（握手 → 按镜像长度擦除 → 写入 → 写选项字节 → 断开），需 Chromium 系浏览器且通过本页同源地址打开（不要用 <code>file://</code>）。
   </p>
   <textarea id="src" spellcheck="false"></textarea>
   <div class="row">
@@ -129,9 +151,9 @@
   <pre id="hex"></pre>
 
   <section class="serial" id="serial-section">
-    <h2>STC89 擦除（Web Serial）</h2>
+    <h2>STC89 擦除 / 烧写（Web Serial）</h2>
     <p class="hint" style="margin-bottom:0.75rem">
-      会清空芯片程序区。出现「等待 MCU」后请对目标<strong>断电再上电</strong>（与命令行工具相同，窗口很短）。未知型号 Magic 时填写代码区字节数（与 <code>stc89.py --code-size</code> 相同）。
+      <strong>擦除</strong>仅清空程序区。<strong>烧写</strong>与 <code>stc89.py 某.ihx</code> 相同：解析 Intel HEX → 超长警告/截断 → 补 <code>0xFF</code> 对齐 512 字节 → 握手 → 按镜像长度擦除 → 128 字节/块写入 → 写回选项字节。出现「等待 MCU」后请对目标<strong>断电再上电</strong>。未知型号 Magic 时填写代码区字节数（与 <code>stc89.py --code-size</code> 相同）。
     </p>
     <p class="hint" style="margin-bottom:0.75rem">
       串口列表里请选择 <strong>USB 转串口</strong>（如 CH340、CP210x、FT232），不要选蓝牙音频设备。开发者工具里若出现 “port blocked by the Serial <strong>blocklist</strong>” 是 Chrome 屏蔽耳机等设备的提示，可忽略。
@@ -145,8 +167,15 @@
       <label><input type="checkbox" id="serial-debug" /> 调试日志（打印完整 ISP 帧十六进制）</label>
       <label><input type="checkbox" id="serial-byte-log" /> RX/TX 字节日志（底层每块十六进制，与帧日志可同时开）</label>
     </div>
+    <div class="row" style="align-items:center;flex-wrap:wrap">
+      <input type="file" id="serial-hex-file" class="visually-hidden" accept=".ihx,.hex,.ihex,.IHX,.HEX" />
+      <label class="file-pick" for="serial-hex-file">选择 HEX 文件…</label>
+      <span id="serial-hex-name" style="font-size:0.8125rem;color:#52525b;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title=""></span>
+    </div>
     <div class="row">
       <button type="button" class="btn-secondary" id="serial-erase">选择串口并擦除 Flash</button>
+      <button type="button" class="btn-secondary" id="serial-program-file">选择串口并烧写所选文件</button>
+      <button type="button" class="btn-secondary" id="serial-program-compiled" disabled>选择串口并烧写当前编译的 HEX</button>
       <button type="button" class="btn-secondary" id="serial-cancel" disabled>取消等待</button>
       <span id="serial-status"></span>
     </div>
@@ -217,6 +246,9 @@ void main(void)
         outLabel.style.display = "block";
         dl.disabled = !lastHex;
         status.textContent = "完成";
+        window.__sdccLastIhx = lastHex;
+        const spc = document.getElementById("serial-program-compiled");
+        if (spc) spc.disabled = !lastHex;
       } catch (e) {
         showErr(String(e) + "\n请确认已在本目录运行 python server.py 并用页面上的地址打开（不要用 file://）。");
         status.textContent = "";
@@ -236,9 +268,18 @@ void main(void)
     });
   </script>
   <script type="module">
-    import { Stc89WebSerial, webSerialSupported, ConnectAbortedError } from "./stc89-serial.js";
+    import {
+      Stc89WebSerial,
+      webSerialSupported,
+      ConnectAbortedError,
+      parseIntelHex,
+    } from "./stc89-serial.js";
 
     const serialErase = document.getElementById("serial-erase");
+    const serialProgramFile = document.getElementById("serial-program-file");
+    const serialProgramCompiled = document.getElementById("serial-program-compiled");
+    const serialHexFile = document.getElementById("serial-hex-file");
+    const serialHexName = document.getElementById("serial-hex-name");
     const serialCancel = document.getElementById("serial-cancel");
     const serialStatus = document.getElementById("serial-status");
     const serialLog = document.getElementById("serial-log");
@@ -259,14 +300,37 @@ void main(void)
 
     if (!webSerialSupported()) {
       serialErase.disabled = true;
+      serialProgramFile.disabled = true;
+      serialProgramCompiled.disabled = true;
       serialStatus.textContent = "当前浏览器不支持 Web Serial（请使用 Chrome / Edge 等）。";
+    }
+
+    serialHexFile.addEventListener("change", () => {
+      const f = serialHexFile.files[0];
+      serialHexName.textContent = f ? f.name : "";
+      serialHexName.title = f ? f.name : "";
+    });
+
+    function readCodeSizeOverride() {
+      const raw = serialCodeSize.value.trim();
+      const n = raw ? parseInt(raw, 10) : 0;
+      return n > 0 ? n : null;
+    }
+
+    function buildIsp() {
+      const baud = Number(serialBaud.value) || 19200;
+      return new Stc89WebSerial({
+        baudHandshake: baud,
+        baudTransfer: baud,
+        debug: serialDebug.checked,
+        byteLog: serialByteLog.checked,
+        log: logSerial,
+      });
     }
 
     serialErase.addEventListener("click", async () => {
       if (!webSerialSupported()) return;
-      const baud = Number(serialBaud.value) || 19200;
-      const codeSizeRaw = serialCodeSize.value.trim();
-      const codeOverride = codeSizeRaw ? parseInt(codeSizeRaw, 10) : 0;
+      const codeOverride = readCodeSizeOverride();
 
       if (
         !confirm(
@@ -278,23 +342,19 @@ void main(void)
 
       serialLog.textContent = "";
       serialErase.disabled = true;
+      serialProgramFile.disabled = true;
+      serialProgramCompiled.disabled = true;
       serialCancel.disabled = false;
       serialStatus.textContent = "进行中…";
 
-      const isp = new Stc89WebSerial({
-        baudHandshake: baud,
-        baudTransfer: baud,
-        debug: serialDebug.checked,
-        byteLog: serialByteLog.checked,
-        log: logSerial,
-      });
+      const isp = buildIsp();
       activeIsp = isp;
 
       try {
         const port = await navigator.serial.requestPort();
         await isp.open(port);
         await isp.connect();
-        await isp.runErase(codeOverride > 0 ? codeOverride : null);
+        await isp.runErase(codeOverride);
         logSerial("全部完成。");
         serialStatus.textContent = "完成";
       } catch (e) {
@@ -314,7 +374,91 @@ void main(void)
           await isp.disconnect();
         } catch (_) {}
         serialErase.disabled = false;
+        serialProgramFile.disabled = !webSerialSupported();
+        serialProgramCompiled.disabled =
+          !webSerialSupported() || !window.__sdccLastIhx;
       }
+    });
+
+    async function runBurnTask(hexText, label) {
+      if (!webSerialSupported()) return;
+      let bindata;
+      try {
+        bindata = parseIntelHex(hexText);
+      } catch (e) {
+        alert("Intel HEX 解析失败: " + (e && e.message ? e.message : String(e)));
+        return;
+      }
+      if (!bindata.length) {
+        alert("Intel HEX 解析结果为空，请检查文件。");
+        return;
+      }
+      if (
+        !confirm(
+          `即将通过串口向 STC89 烧写${label}（${bindata.length} 字节），会擦除对应扇区并写入新程序。请确认 RX/TX/GND 已接好、波特率与冷启动操作无误。是否继续？`,
+        )
+      ) {
+        return;
+      }
+      serialLog.textContent = "";
+      serialErase.disabled = true;
+      serialProgramFile.disabled = true;
+      serialProgramCompiled.disabled = true;
+      serialCancel.disabled = false;
+      serialStatus.textContent = "进行中…";
+
+      const isp = buildIsp();
+      activeIsp = isp;
+      const codeOverride = readCodeSizeOverride();
+
+      try {
+        const port = await navigator.serial.requestPort();
+        await isp.open(port);
+        await isp.connect();
+        logSerial(`已解析镜像 ${bindata.length} 字节，开始握手与烧写…`);
+        await isp.runProgram(bindata, codeOverride);
+        logSerial("烧写全部完成。");
+        serialStatus.textContent = "完成";
+      } catch (e) {
+        if (e instanceof ConnectAbortedError) {
+          logSerial(e.message);
+          serialStatus.textContent = "已取消";
+        } else {
+          const name = e && e.name ? e.name : "";
+          const msg = e && e.message ? e.message : String(e);
+          logSerial("错误: " + (name ? name + ": " : "") + msg);
+          serialStatus.textContent = "失败";
+        }
+      } finally {
+        activeIsp = null;
+        serialCancel.disabled = true;
+        try {
+          await isp.disconnect();
+        } catch (_) {}
+        serialErase.disabled = false;
+        serialProgramFile.disabled = !webSerialSupported();
+        serialProgramCompiled.disabled =
+          !webSerialSupported() || !window.__sdccLastIhx;
+      }
+    }
+
+    serialProgramFile.addEventListener("click", async () => {
+      const f = serialHexFile.files[0];
+      if (!f) {
+        alert("请先点击「选择 HEX 文件」挑选 .ihx / .hex。");
+        return;
+      }
+      const text = await f.text();
+      await runBurnTask(text, "所选文件");
+    });
+
+    serialProgramCompiled.addEventListener("click", async () => {
+      const hex = window.__sdccLastIhx;
+      if (!hex) {
+        alert("请先点击「编译」生成 HEX。");
+        return;
+      }
+      await runBurnTask(hex, "当前编译产物");
     });
   </script>
 </body>
