@@ -154,10 +154,25 @@
   </section>
 
   <script>
-    const defaultSrc = `/* 最小 8051 程序：空循环，SDCC 可链接 */
-void main(void) {
-    while (1)
-        ;
+    const defaultSrc = `/* SDCC + STC89：P0 闪烁。delay 内 i/j 须 volatile，否则会被优化掉看起来像常亮。 */
+#include <8052.h>
+
+static void delay(unsigned int t)
+{
+    volatile unsigned int i, j;
+    for (i = t; i > 0; i--)
+        for (j = 110U; j > 0U; j--)
+            ;
+}
+
+void main(void)
+{
+    while (1) {
+        P0 = 0x00;
+        delay(1000);
+        P0 = 0xff;
+        delay(500);
+    }
 }
 `;
     document.getElementById("src").value = defaultSrc;
