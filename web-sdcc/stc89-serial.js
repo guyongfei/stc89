@@ -42,10 +42,15 @@ export class ConnectAbortedError extends Error {
 
 /** 后台读入并合并为可读队列，避免 Promise.race 与 reader.read 丢字节 */
 class RxQueue {
-  constructor(reader) {
+  /**
+   * @param {ReadableStreamDefaultReader<Uint8Array>} reader
+   * @param {(chunk: Uint8Array) => void} [onRxChunk] 从串口底层读到的块（用于字节日志）
+   */
+  constructor(reader, onRxChunk) {
     this.reader = reader;
     this.buf = new Uint8Array(0);
     this._err = null;
+    this._onRxChunk = typeof onRxChunk === "function" ? onRxChunk : null;
     this._pump();
   }
 
@@ -55,6 +60,11 @@ class RxQueue {
         const { value, done } = await this.reader.read();
         if (done) break;
         if (value && value.length) {
+          if (this._onRxChunk) {
+            try {
+              this._onRxChunk(value instanceof Uint8Array ? value : new Uint8Array(value));
+            } catch (_) {}
+          }
           this.buf = u8concat(this.buf, value);
         }
       }
@@ -151,6 +161,8 @@ export class Stc89WebSerial {
     this.baudHandshake = options.baudHandshake;
     this.baudTransfer = options.baudTransfer;
     this.debug = !!options.debug;
+    /** 为 true 时记录每条 TX 及串口底层 RX 块（十六进制），与「帧级调试」独立 */
+    this.byteLog = !!options.byteLog;
     this.log = options.log || (() => {});
     this.port = null;
     this.writer = null;
@@ -190,6 +202,19 @@ export class Stc89WebSerial {
     this.log(`${tag} ${hexU8(data)}`);
   }
 
+  /** 字节日志：按底层 write / read 块各一行（避免逐字节刷屏） */
+  _byteLine(dir, chunk) {
+    if (!this.byteLog || !chunk || !chunk.length) return;
+    const s = hexU8(chunk);
+    this._trace(`${dir} +${chunk.length}: ${s}`);
+  }
+
+  async _txWrite(data) {
+    const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+    this._byteLine("TX", u8);
+    await this.writer.write(u8);
+  }
+
   async _attachStreams() {
     if (this._reader) {
       try {
@@ -209,7 +234,8 @@ export class Stc89WebSerial {
     }
     this._reader = this.port.readable.getReader();
     this.writer = this.port.writable.getWriter();
-    this.rx = new RxQueue(this._reader);
+    const onRx = this.byteLog ? (c) => this._byteLine("RX", c) : null;
+    this.rx = new RxQueue(this._reader, onRx);
     this.currentBaud = this.port.baudRate ?? this.currentBaud;
   }
 
@@ -275,7 +301,7 @@ export class Stc89WebSerial {
     pkt[i++] = sum & 0xff;
     pkt[i++] = PACKET_END;
     this._dump(pkt, false);
-    await this.writer.write(pkt);
+    await this._txWrite(pkt);
   }
 
   async readPacket(timeoutMs) {
@@ -330,7 +356,7 @@ export class Stc89WebSerial {
     const logEvery = 120;
     for (;;) {
       if (this._abortConnect) throw new ConnectAbortedError();
-      await this.writer.write(new Uint8Array([0x7f]));
+      await this._txWrite(new Uint8Array([0x7f]));
       n7f++;
       if (n7f % logEvery === 0) {
         this._trace(
