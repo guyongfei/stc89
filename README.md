@@ -82,6 +82,7 @@ python server.py
 | 成功时 | 展示编译器标准输出/错误摘要（`stderr` 字段）、下方显示 **Intel HEX** 文本；可 **下载 `main.ihx`** |
 | 失败时 | 红色区域展示错误信息（含 SDCC 输出） |
 | 超时 | 单次编译最长约 60 秒 |
+| STC89 擦除 | 页面底部 **Web Serial**（Chrome / Edge 等）：协议与根目录 `stc89.py -e` 一致；可选填代码区字节数（未知 Magic 时）；调试选项可打印收发帧十六进制 |
 
 ### HTTP API（供脚本或前端调用）
 

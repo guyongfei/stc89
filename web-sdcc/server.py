@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import subprocess
 import sys
@@ -78,7 +79,31 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        self.send_error(404)
+        name = path.lstrip("/").replace("\\", "/")
+        if "/" in name or not name or name in (".", ".."):
+            self.send_error(404)
+            return
+        root_real = os.path.realpath(ROOT)
+        fs_path = os.path.realpath(os.path.join(ROOT, name))
+        try:
+            if os.path.commonpath([root_real, fs_path]) != root_real:
+                self.send_error(404)
+                return
+        except ValueError:
+            self.send_error(404)
+            return
+        if not os.path.isfile(fs_path):
+            self.send_error(404)
+            return
+        mime, _ = mimetypes.guess_type(fs_path)
+        if not mime:
+            mime = "application/octet-stream"
+        data = open(fs_path, "rb").read()
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_POST(self) -> None:
         if urlparse(self.path).path != "/api/compile":
