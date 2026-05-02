@@ -10,12 +10,35 @@
       color: #1a1a1a;
       background: #f4f4f5;
     }
-    body { max-width: 56rem; margin: 0 auto; padding: 1.25rem; }
+    body { max-width: 64rem; margin: 0 auto; padding: 1.25rem; }
     h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.5rem; }
     p.hint { font-size: 0.875rem; color: #52525b; margin: 0 0 1rem; }
-    textarea {
+    /** 源码与 HEX 并排，节省纵向空间 */
+    .editor-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.75rem;
+      align-items: stretch;
+      min-height: min(62vh, 22rem);
+      margin-bottom: 0.5rem;
+    }
+    @media (max-width: 40rem) {
+      .editor-split { grid-template-columns: 1fr; min-height: 0; }
+    }
+    .editor-src,
+    .editor-hex {
+      display: flex;
+      flex-direction: column;
+      min-height: min(62vh, 22rem);
+      min-width: 0;
+    }
+    @media (max-width: 40rem) {
+      .editor-src, .editor-hex { min-height: 12rem; }
+    }
+    .editor-src textarea#src {
+      flex: 1;
+      min-height: 0;
       width: 100%;
-      min-height: 12rem;
       box-sizing: border-box;
       font-family: ui-monospace, monospace;
       font-size: 0.8125rem;
@@ -23,6 +46,14 @@
       border: 1px solid #d4d4d8;
       border-radius: 0.375rem;
       background: #fff;
+      resize: vertical;
+    }
+    .hex-col-title {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: #52525b;
+      flex-shrink: 0;
+      margin: 0;
     }
     .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; align-items: center; }
     button {
@@ -48,17 +79,21 @@
       margin-top: 0.75rem;
       display: none;
     }
-    #out-label { font-size: 0.875rem; font-weight: 500; margin-top: 1rem; }
     pre#hex {
-      margin: 0.5rem 0 0;
+      flex: 1;
+      min-height: 0;
+      margin: 0;
       padding: 0.75rem;
       font-size: 0.75rem;
       overflow: auto;
-      max-height: 20rem;
       background: #18181b;
       color: #e4e4e7;
       border-radius: 0.375rem;
-      display: none;
+      border: 1px solid #3f3f46;
+    }
+    pre#hex.hex-empty {
+      color: #71717a;
+      font-style: italic;
     }
     section.serial {
       margin-top: 2rem;
@@ -136,30 +171,30 @@
   </style>
 </head>
 <body>
-  <h1>SDCC → Intel HEX（8051 / MCS-51）</h1>
+  <h1>SDCC → Intel HEX（8051）</h1>
   <p class="hint">
-    在浏览器里编辑 C 源码，由本机 <code>python server.py</code> 调用已安装的 <code>sdcc</code> 编译；产物为 <code>.ihx</code>（Intel HEX，可直接给多数烧录工具使用）。下方 <strong>Web Serial</strong> 与 <code>stc89.py</code> 一致：可<strong>擦除</strong>或<strong>烧写</strong>（握手 → 按镜像长度擦除 → 写入 → 写选项字节 → 断开），需 Chromium 系浏览器且通过本页同源地址打开（不要用 <code>file://</code>）。
+    在本目录运行 <code>python server.py</code>，用 <strong>Chrome / Edge</strong> 打开本页地址（勿用 <code>file://</code>）。编辑 C 源码后点<strong>编译</strong>，可下载 <code>main.ihx</code>。
   </p>
-  <textarea id="src" spellcheck="false"></textarea>
+  <div class="editor-split">
+    <div class="editor-src">
+      <textarea id="src" spellcheck="false"></textarea>
+    </div>
+    <div class="editor-hex">
+      <p class="hex-col-title" id="out-label">输出 HEX</p>
+      <pre id="hex" class="hex-empty">编译成功后显示</pre>
+    </div>
+  </div>
   <div class="row">
     <button type="button" id="btn">编译</button>
     <button type="button" id="dl" disabled>下载 main.ihx</button>
     <span id="status"></span>
   </div>
   <div id="err"></div>
-  <div id="out-label" style="display:none">输出 HEX</div>
-  <pre id="hex"></pre>
 
   <section class="serial" id="serial-section">
-    <h2>STC89 擦除 / 烧写（Web Serial）</h2>
+    <h2>STC89 串口（擦除 / 烧写）</h2>
     <p class="hint" style="margin-bottom:0.75rem">
-      <strong>擦除</strong>仅清空程序区。<strong>烧写</strong>与 <code>stc89.py 某.ihx</code> 相同：解析 Intel HEX → 超长警告/截断 → 补 <code>0xFF</code> 对齐 512 字节 → 握手 → 按镜像长度擦除 → 128 字节/块写入 → 写回选项字节。出现「等待 MCU」后请对目标<strong>断电再上电</strong>。未知型号 Magic 时填写代码区字节数（与 <code>stc89.py --code-size</code> 相同）。
-    </p>
-    <p class="hint" style="margin-bottom:0.75rem">
-      串口列表里请选择 <strong>USB 转串口</strong>（如 CH340、CP210x、FT232），不要选蓝牙音频设备。开发者工具里若出现 “port blocked by the Serial <strong>blocklist</strong>” 是 Chrome 屏蔽耳机等设备的提示，可忽略。
-    </p>
-    <p class="hint" style="margin-bottom:0.75rem">
-      连接/握手过程会写<strong>带时间戳的详细日志</strong>到下方文本框，并同时打 <code>console.log(&quot;[stc89-serial]&quot;, …)</code>。在控制台过滤器里输入 <code>stc89-serial</code> 便于复制整段发给别人排查（无需勾选「调试日志」）。
+      点按钮后选 <strong>USB 转串口</strong>（如 CH340）。出现「等待 MCU」时对板子<strong>断电再上电</strong>。<strong>烧写</strong>前请先「选择 HEX 文件」或先在本页编译；芯片型号识别不出时，在「代码区字节数」里填写程序区大小（字节）。需要更详细收发记录时勾选下方「调试日志」。
     </p>
     <div class="grid">
       <label>握手波特率 <input type="number" id="serial-baud" value="19200" min="1200" max="115200" step="100" /></label>
@@ -183,7 +218,7 @@
   </section>
 
   <script>
-    const defaultSrc = `/* SDCC + STC89：P0 闪烁。delay 内 i/j 须 volatile，否则会被优化掉看起来像常亮。 */
+    const defaultSrc = `/* P0 闪烁；delay 里 i/j 须 volatile，否则可能被优化掉。 */
 #include <8052.h>
 
 static void delay(unsigned int t)
@@ -211,7 +246,6 @@ void main(void)
     const status = document.getElementById("status");
     const err = document.getElementById("err");
     const hexPre = document.getElementById("hex");
-    const outLabel = document.getElementById("out-label");
     let lastHex = "";
 
     function showErr(msg) {
@@ -221,8 +255,8 @@ void main(void)
 
     btn.addEventListener("click", async () => {
       showErr("");
-      hexPre.style.display = "none";
-      outLabel.style.display = "none";
+      hexPre.textContent = "编译中…";
+      hexPre.classList.add("hex-empty");
       dl.disabled = true;
       lastHex = "";
       btn.disabled = true;
@@ -237,13 +271,15 @@ void main(void)
         const data = await r.json();
         if (!data.ok) {
           showErr(data.stderr || data.error || "编译失败");
+          hexPre.textContent = "（编译失败）";
+          hexPre.classList.add("hex-empty");
           status.textContent = "";
           return;
         }
         lastHex = data.hex || "";
-        hexPre.textContent = lastHex;
-        hexPre.style.display = "block";
-        outLabel.style.display = "block";
+        hexPre.textContent = lastHex || "（无 HEX 输出）";
+        if (lastHex) hexPre.classList.remove("hex-empty");
+        else hexPre.classList.add("hex-empty");
         dl.disabled = !lastHex;
         status.textContent = "完成";
         window.__sdccLastIhx = lastHex;
@@ -251,6 +287,8 @@ void main(void)
         if (spc) spc.disabled = !lastHex;
       } catch (e) {
         showErr(String(e) + "\n请确认已在本目录运行 python server.py 并用页面上的地址打开（不要用 file://）。");
+        hexPre.textContent = "（请求失败）";
+        hexPre.classList.add("hex-empty");
         status.textContent = "";
       } finally {
         btn.disabled = false;
