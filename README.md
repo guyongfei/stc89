@@ -55,6 +55,41 @@ python stc89.py -p COM3 -b 19200 -e --code-size 8192
 
 内置与 stcgal `models` 中 STC89xRC 系列一致的 Magic → 容量，例如 `STC89C52RC` 对应 8192 字节等，见源码中 `MCU_BY_MAGIC`。
 
+## web-sdcc（本地网页编译）
+
+`web-sdcc/` 提供 **浏览器里编辑 C 源码 → 本机 SDCC 编译 → 得到 Intel HEX（`.ihx`）** 的小工具，与根目录串口脚本独立，用于快速验证 SDCC 能否编过某段 8051 代码。
+
+### 环境
+
+- Python 3（运行 `server.py`）
+- 已安装 [SDCC](https://sdcc.sourceforge.net/)，且 `sdcc` 在 **PATH** 中可用
+
+### 使用
+
+```bash
+cd web-sdcc
+python server.py
+```
+
+浏览器打开终端提示的地址（默认 `http://127.0.0.1:8765/`）。**须通过该 HTTP 服务访问页面**，不要用 `file://` 打开 `index.html`，否则 `fetch` 无法调用接口。
+
+### 功能说明
+
+| 项目 | 说明 |
+|------|------|
+| 目标 | MCS-51（8051），`sdcc -mmcs51 --model-small --out-fmt-ihx` |
+| 页面 | 多行编辑源码、默认带一段最小可链接示例；**编译** 按钮提交当前源码 |
+| 成功时 | 展示编译器标准输出/错误摘要（`stderr` 字段）、下方显示 **Intel HEX** 文本；可 **下载 `main.ihx`** |
+| 失败时 | 红色区域展示错误信息（含 SDCC 输出） |
+| 超时 | 单次编译最长约 60 秒 |
+
+### HTTP API（供脚本或前端调用）
+
+- `POST /api/compile`
+- 请求体：`Content-Type: application/json`，形如 `{"source": "// C 源码字符串"}`  
+- 成功：`200`，`{"ok": true, "hex": "<ihx 全文>", "stderr": "..."}`  
+- 失败：`200`，`{"ok": false, "stderr": "..."}`；JSON 非法等为 `400`
+
 ## 常见问题
 
 - **一直停在 “Waiting for MCU”**：多数是上电窗口错过。应先运行命令，再在提示出现后 **立刻** 给目标上电；或检查 RX/TX 是否交叉接对、共地是否可靠。
