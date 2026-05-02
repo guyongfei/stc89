@@ -204,8 +204,14 @@ class RxQueue {
       if (L > prevLen) {
         prevLen = L;
         lastGrowAt = Date.now();
-      } else if (lastGrowAt != null && L < n && Date.now() - lastGrowAt > idleMs) {
-        throw new Error("read timeout");
+      } else if (lastGrowAt != null && L < n) {
+        const shortage = n - L;
+        /** CH340 + Web Serial 常见：整帧已收齐前 54/55 字节后尾字节晚到 >2s；尾段单独放宽 */
+        const idleLimit =
+          shortage > 0 && shortage <= 8 ? Math.max(idleMs, 5500) : idleMs;
+        if (Date.now() - lastGrowAt > idleLimit) {
+          throw new Error("read timeout");
+        }
       }
     }
     const out = this.buf.subarray(0, n);
@@ -363,7 +369,11 @@ export class Stc89WebSerial {
     });
     this.currentBaud = this.baudHandshake;
     await this._attachStreams();
-    await sleep(30);
+    await sleep(40);
+    if (this.rx && this.rx.buf.length) {
+      const n = this.rx.clear();
+      this._trace(`open: 已丢弃打开后 RX 残留 ${n} 字节（避免与下一次 ISP 帧错位拼接）`);
+    }
     this._trace(
       `open: 已打开 readable/writable 泵已启动；实际 baudRate=${port.baudRate ?? "?"}` +
         "（若 COM 对但无数据，优先查 RX/TX 是否交叉、GND、以及冷启动时机）",
@@ -437,10 +447,37 @@ export class Stc89WebSerial {
       packet = u8concat(packet, await this.rx.readN(2, timeoutMs));
       const packetLen = readU16BE(packet, 3);
       const rest = packetLen - 3;
-      this._trace(`readPacket: 长度字段 packetLen=${packetLen}（剩余需读 ${rest} 字节；大块用字节间空闲超时）`);
-      const idleMs = Math.min(2000, Math.max(600, timeoutMs));
-      const maxBulkMs = Math.max(20000, timeoutMs * 4);
-      packet = u8concat(packet, await this.rx.readNIdle(rest, idleMs, maxBulkMs));
+      if (rest < 1 || rest > 2048) {
+        this._trace(`readPacket: 非法长度字段 packetLen=${packetLen} rest=${rest}，丢弃重同步`);
+        throw new StcFramingError("invalid packet length field");
+      }
+      const maxBulkMs = Math.max(35000, timeoutMs * 6);
+      /**
+       * 小包：CH340+Web Serial 常把 60 字节帧拆成「54+尾」；单次 readN(55) 在尾字节极晚到时 UI 长时间无输出。
+       * 先 readN(rest-1)（若已有 54 字节会立刻返回），再为最后一字节单独给 ≥25s，避免与「整帧总时限」混在一起算死。
+       * 大包仍用 readNIdle。
+       */
+      const smallFrame = rest <= 768;
+      if (smallFrame) {
+        const bulkDeadline = Math.min(maxBulkMs, Math.max(18000, timeoutMs * 6));
+        const tailOnlyMs = 25000;
+        this._trace(
+          rest === 1
+            ? `readPacket: 剩余 1 字节（尾段最长 ${tailOnlyMs}ms）；当前 RX 队列 ${this.rx.buf.length} 字节`
+            : `readPacket: 剩余 ${rest} 字节 — 先读前 ${rest - 1} 字节（最长 ${bulkDeadline}ms）再单独等最后 1 字节（${tailOnlyMs}ms）；当前 RX ${this.rx.buf.length} 字节`,
+        );
+        if (rest === 1) {
+          packet = u8concat(packet, await this.rx.readN(1, tailOnlyMs));
+        } else {
+          packet = u8concat(packet, await this.rx.readN(rest - 1, bulkDeadline));
+          this._trace("readPacket: 前段已齐，单独等待尾字节…");
+          packet = u8concat(packet, await this.rx.readN(1, tailOnlyMs));
+        }
+      } else {
+        const idleMs = Math.min(5000, Math.max(1200, Math.min(timeoutMs, 3500)));
+        this._trace(`readPacket: 剩余 ${rest} 字节 — readNIdle idle=${idleMs}ms`);
+        packet = u8concat(packet, await this.rx.readNIdle(rest, idleMs, maxBulkMs));
+      }
       const payload = extractPayloadStc89(packet);
       this._dump(packet, true);
       return payload;
