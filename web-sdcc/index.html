@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SDCC 在线编译（本地）</title>
+  <title>SDCC 在线编译（本地） __WEB_SDCC_VERSION__</title>
   <style>
     :root {
       font-family: ui-sans-serif, system-ui, sans-serif;
@@ -12,6 +12,12 @@
     }
     body { max-width: 64rem; margin: 0 auto; padding: 1.25rem; }
     h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.5rem; }
+    .app-ver {
+      font-size: 0.75rem;
+      font-weight: 400;
+      color: #71717a;
+      margin: 0 0 0.75rem;
+    }
     p.hint { font-size: 0.875rem; color: #52525b; margin: 0 0 1rem; }
     /** 源码与 HEX 并排，节省纵向空间 */
     .editor-split {
@@ -172,6 +178,7 @@
 </head>
 <body>
   <h1>SDCC → Intel HEX（8051）</h1>
+  <p class="app-ver">web-sdcc 版本 __WEB_SDCC_VERSION__（与仓库根目录 <code>version.txt</code> 同步）</p>
   <p class="hint">
     在本目录运行 <code>python server.py</code>，用 <strong>Chrome / Edge</strong> 打开本页地址（勿用 <code>file://</code>）。编辑 C 源码后点<strong>编译</strong>，可下载 <code>main.ihx</code>。
   </p>

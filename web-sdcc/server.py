@@ -15,7 +15,21 @@ from urllib.parse import urlparse
 
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(ROOT)
 INDEX = os.path.join(ROOT, "index.html")
+_VERSION_FILE = os.path.join(REPO_ROOT, "version.txt")
+
+
+def read_repo_version() -> str:
+    try:
+        with open(_VERSION_FILE, encoding="utf-8") as f:
+            v = f.read().strip()
+        return v if v else "0.0.0"
+    except OSError:
+        return "dev"
+
+
+APP_VERSION = read_repo_version()
 
 
 def run_sdcc(source: str) -> tuple[bool, str, str]:
@@ -72,7 +86,9 @@ class Handler(BaseHTTPRequestHandler):
             if not os.path.isfile(INDEX):
                 self.send_error(404, "index.html missing")
                 return
-            data = open(INDEX, "rb").read()
+            raw = open(INDEX, "r", encoding="utf-8").read()
+            html = raw.replace("__WEB_SDCC_VERSION__", APP_VERSION)
+            data = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -132,7 +148,7 @@ def main() -> int:
     host = "127.0.0.1"
     port = 8765
     httpd = HTTPServer((host, port), Handler)
-    print("SDCC 网页编译： http://%s:%s/" % (host, port))
+    print("web-sdcc %s  http://%s:%s/" % (APP_VERSION, host, port))
     print("按 Ctrl+C 结束。需本机已安装 sdcc。")
     try:
         httpd.serve_forever()

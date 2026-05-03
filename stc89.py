@@ -12,11 +12,26 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import os
 import struct
 import sys
 import time
 
 import serial
+
+
+def _repo_version() -> str:
+    root = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(root, "version.txt")
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = f.read().strip()
+        return v if v else "0.0.0"
+    except OSError:
+        return "dev"
+
+
+__version__ = _repo_version()
 
 PACKET_START = b"\x46\xb9"
 PACKET_END = b"\x16"
@@ -483,6 +498,11 @@ class Stc89ISP:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="STC89 ISP 精简工具（烧写 / 擦除）")
+    ap.add_argument(
+        "--version",
+        action="version",
+        version="stc89.py %s (version.txt in repo root)" % __version__,
+    )
     ap.add_argument("-p", "--port", required=True, help="串口，如 COM3")
     ap.add_argument(
         "-b",
