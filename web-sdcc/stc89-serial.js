@@ -267,6 +267,10 @@ export class Stc89WebSerial {
   constructor(options) {
     this.baudHandshake = options.baudHandshake;
     this.baudTransfer = options.baudTransfer;
+    this.dataBits = options.dataBits === 7 ? 7 : 8;
+    this.stopBits = options.stopBits === 2 ? 2 : 1;
+    this.parity = options.parity === "even" || options.parity === "odd" ? options.parity : "none";
+    this.flowControl = options.flowControl === "hardware" ? "hardware" : "none";
     this.debug = !!options.debug;
     /** 为 true 时记录每条 TX 及串口底层 RX 块（十六进制），与「帧级调试」独立 */
     this.byteLog = !!options.byteLog;
@@ -351,6 +355,16 @@ export class Stc89WebSerial {
     this.currentBaud = this.port.baudRate ?? this.currentBaud;
   }
 
+  _serialOpenOptions(baudRate) {
+    return {
+      baudRate,
+      dataBits: this.dataBits,
+      stopBits: this.stopBits,
+      parity: this.parity,
+      flowControl: this.flowControl,
+    };
+  }
+
   async open(port) {
     this._abortConnect = false;
     this.port = port;
@@ -361,14 +375,10 @@ export class Stc89WebSerial {
         portHint = `usbVendorId=0x${(info.usbVendorId ?? 0).toString(16)} usbProductId=0x${(info.usbProductId ?? 0).toString(16)}`;
       }
     } catch (_) {}
-    this._trace(`open: 正在打开串口 ${portHint} baudHandshake=${this.baudHandshake} baudTransfer=${this.baudTransfer}`);
-    await port.open({
-      baudRate: this.baudHandshake,
-      dataBits: 8,
-      stopBits: 1,
-      parity: "none",
-      flowControl: "none",
-    });
+    this._trace(
+      `open: 正在打开串口 ${portHint} baud=${this.baudHandshake} dataBits=${this.dataBits} parity=${this.parity} stopBits=${this.stopBits} flow=${this.flowControl}`,
+    );
+    await port.open(this._serialOpenOptions(this.baudHandshake));
     this.currentBaud = this.baudHandshake;
     await this._attachStreams();
     await sleep(40);
@@ -394,13 +404,7 @@ export class Stc89WebSerial {
     }
     this._trace(`_setBaud: 关闭并重开为 ${baud} baud`);
     await this.port.close();
-    await this.port.open({
-      baudRate: baud,
-      dataBits: 8,
-      stopBits: 1,
-      parity: "none",
-      flowControl: "none",
-    });
+    await this.port.open(this._serialOpenOptions(baud));
     this.currentBaud = baud;
     await this._attachStreams();
     this._trace(`_setBaud: 完成，当前 baudRate=${this.port.baudRate ?? "?"}`);

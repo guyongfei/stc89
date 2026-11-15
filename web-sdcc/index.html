@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SDCC 在线编译（本地） __WEB_SDCC_VERSION__</title>
+  <title>STC89 烧写 __WEB_SDCC_VERSION__</title>
   <style>
     :root {
       font-family: ui-sans-serif, system-ui, sans-serif;
@@ -19,48 +19,6 @@
       margin: 0 0 0.75rem;
     }
     p.hint { font-size: 0.875rem; color: #52525b; margin: 0 0 1rem; }
-    /** 源码与 HEX 并排，节省纵向空间 */
-    .editor-split {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 0.75rem;
-      align-items: stretch;
-      min-height: min(62vh, 22rem);
-      margin-bottom: 0.5rem;
-    }
-    @media (max-width: 40rem) {
-      .editor-split { grid-template-columns: 1fr; min-height: 0; }
-    }
-    .editor-src,
-    .editor-hex {
-      display: flex;
-      flex-direction: column;
-      min-height: min(62vh, 22rem);
-      min-width: 0;
-    }
-    @media (max-width: 40rem) {
-      .editor-src, .editor-hex { min-height: 12rem; }
-    }
-    .editor-src textarea#src {
-      flex: 1;
-      min-height: 0;
-      width: 100%;
-      box-sizing: border-box;
-      font-family: ui-monospace, monospace;
-      font-size: 0.8125rem;
-      padding: 0.75rem;
-      border: 1px solid #d4d4d8;
-      border-radius: 0.375rem;
-      background: #fff;
-      resize: vertical;
-    }
-    .hex-col-title {
-      font-size: 0.8125rem;
-      font-weight: 500;
-      color: #52525b;
-      flex-shrink: 0;
-      margin: 0;
-    }
     .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; align-items: center; }
     button {
       padding: 0.5rem 1rem;
@@ -73,39 +31,6 @@
     }
     button:hover { background: #3f3f46; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    #err {
-      white-space: pre-wrap;
-      font-family: ui-monospace, monospace;
-      font-size: 0.75rem;
-      color: #b91c1c;
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      border-radius: 0.375rem;
-      padding: 0.75rem;
-      margin-top: 0.75rem;
-      display: none;
-    }
-    pre#hex {
-      flex: 1;
-      min-height: 0;
-      margin: 0;
-      padding: 0.75rem;
-      font-size: 0.75rem;
-      overflow: auto;
-      background: #18181b;
-      color: #e4e4e7;
-      border-radius: 0.375rem;
-      border: 1px solid #3f3f46;
-    }
-    pre#hex.hex-empty {
-      color: #71717a;
-      font-style: italic;
-    }
-    section.serial {
-      margin-top: 2rem;
-      padding-top: 1.25rem;
-      border-top: 1px solid #d4d4d8;
-    }
     section.serial h2 {
       font-size: 1rem;
       font-weight: 600;
@@ -114,7 +39,7 @@
     section.serial .grid {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.75rem;
+      gap: 0.75rem 1rem;
       align-items: center;
       margin-bottom: 0.5rem;
     }
@@ -125,20 +50,23 @@
       align-items: center;
       gap: 0.35rem;
     }
-    section.serial input[type="number"] {
-      width: 5.5rem;
+    section.serial input[type="number"],
+    section.serial select {
       padding: 0.35rem 0.5rem;
       border: 1px solid #d4d4d8;
       border-radius: 0.375rem;
       font-size: 0.8125rem;
+      background: #fff;
     }
+    section.serial input[type="number"] { width: 6.5rem; }
+    section.serial select option:disabled { color: #a1a1aa; }
     section.serial input[type="checkbox"] { accent-color: #27272a; }
     pre#serial-log {
       margin: 0.75rem 0 0;
       padding: 0.75rem;
       font-size: 0.75rem;
-      min-height: 6rem;
-      max-height: 14rem;
+      min-height: 8rem;
+      max-height: 18rem;
       overflow: auto;
       background: #fafafa;
       border: 1px solid #e4e4e7;
@@ -177,141 +105,79 @@
   </style>
 </head>
 <body>
-  <h1>SDCC → Intel HEX（8051）</h1>
+  <h1>STC89 烧写</h1>
   <p class="app-ver">web-sdcc 版本 __WEB_SDCC_VERSION__（与仓库根目录 <code>version.txt</code> 同步）</p>
   <p class="hint">
-    在本目录运行 <code>python server.py</code>，用 <strong>Chrome / Edge</strong> 打开本页地址（勿用 <code>file://</code>）。编辑 C 源码后点<strong>编译</strong>，可下载 <code>main.ihx</code>。
+    在本目录运行 <code>python server.py</code>，用 <strong>Chrome / Edge</strong> 打开本页地址（勿用 <code>file://</code>）。选择 HEX 后烧写，或只擦除。烧写协议仍是 STC89 ISP，不是通用烧录器。
   </p>
-  <div class="editor-split">
-    <div class="editor-src">
-      <textarea id="src" spellcheck="false"></textarea>
-    </div>
-    <div class="editor-hex">
-      <p class="hex-col-title" id="out-label">输出 HEX</p>
-      <pre id="hex" class="hex-empty">编译成功后显示</pre>
-    </div>
-  </div>
-  <div class="row">
-    <button type="button" id="btn">编译</button>
-    <button type="button" id="dl" disabled>下载 main.ihx</button>
-    <span id="status"></span>
-  </div>
-  <div id="err"></div>
 
   <section class="serial" id="serial-section">
-    <h2>STC89 串口（擦除 / 烧写）</h2>
+    <h2>串口</h2>
     <p class="hint" style="margin-bottom:0.75rem">
-      点按钮后选 <strong>USB 转串口</strong>（如 CH340）。出现「等待 MCU」时对板子<strong>断电再上电</strong>。<strong>烧写</strong>前请先「选择 HEX 文件」或先在本页编译；芯片型号识别不出时，在「代码区字节数」里填写程序区大小（字节）。需要更详细收发记录时勾选下方「调试日志」。
+      灰色项是常见串口参数，但当前浏览器的 Web Serial <strong>不能选用</strong>。STC89 烧写请保持 <strong>8 数据位、无校验、1 停止位、无流控</strong>，波特率默认 19200。改成 7 位、奇偶校验、2 停止位或硬件流控后，串口能打开，但这套 ISP 帧会对不上。
     </p>
     <div class="grid">
-      <label>握手波特率 <input type="number" id="serial-baud" value="19200" min="1200" max="115200" step="100" /></label>
+      <label>波特率
+        <select id="serial-baud">
+          <option value="1200">1200</option>
+          <option value="2400">2400</option>
+          <option value="4800">4800</option>
+          <option value="9600">9600</option>
+          <option value="19200" selected>19200</option>
+          <option value="38400">38400</option>
+          <option value="57600">57600</option>
+          <option value="115200">115200</option>
+        </select>
+      </label>
+      <label>数据位
+        <select id="serial-data-bits">
+          <option value="5" disabled>5（浏览器不支持）</option>
+          <option value="6" disabled>6（浏览器不支持）</option>
+          <option value="7">7</option>
+          <option value="8" selected>8</option>
+        </select>
+      </label>
+      <label>校验位
+        <select id="serial-parity">
+          <option value="none" selected>无</option>
+          <option value="even">偶校验</option>
+          <option value="odd">奇校验</option>
+          <option value="mark" disabled>标记（浏览器不支持）</option>
+          <option value="space" disabled>空格（浏览器不支持）</option>
+        </select>
+      </label>
+      <label>停止位
+        <select id="serial-stop-bits">
+          <option value="1" selected>1</option>
+          <option value="1.5" disabled>1.5（浏览器不支持）</option>
+          <option value="2">2</option>
+        </select>
+      </label>
+      <label>流控
+        <select id="serial-flow">
+          <option value="none" selected>无</option>
+          <option value="hardware">硬件 RTS/CTS</option>
+          <option value="software" disabled>软件 XON/XOFF（浏览器不支持）</option>
+        </select>
+      </label>
       <label>代码区字节数（可选） <input type="number" id="serial-code-size" value="" min="1024" max="65536" step="512" placeholder="自动" /></label>
       <label><input type="checkbox" id="serial-debug" /> 调试日志（打印完整 ISP 帧十六进制）</label>
-      <label><input type="checkbox" id="serial-byte-log" /> RX/TX 字节日志（底层每块十六进制，与帧日志可同时开）</label>
+      <label><input type="checkbox" id="serial-byte-log" /> RX/TX 字节日志</label>
     </div>
     <div class="row" style="align-items:center;flex-wrap:wrap">
       <input type="file" id="serial-hex-file" class="visually-hidden" accept=".ihx,.hex,.ihex,.IHX,.HEX" />
       <label class="file-pick" for="serial-hex-file">选择 HEX 文件…</label>
-      <span id="serial-hex-name" style="font-size:0.8125rem;color:#52525b;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title=""></span>
+      <span id="serial-hex-name" style="font-size:0.8125rem;color:#52525b;max-width:20rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title=""></span>
     </div>
     <div class="row">
       <button type="button" class="btn-secondary" id="serial-erase">选择串口并擦除 Flash</button>
       <button type="button" class="btn-secondary" id="serial-program-file">选择串口并烧写所选文件</button>
-      <button type="button" class="btn-secondary" id="serial-program-compiled" disabled>选择串口并烧写当前编译的 HEX</button>
       <button type="button" class="btn-secondary" id="serial-cancel" disabled>取消等待</button>
       <span id="serial-status"></span>
     </div>
     <pre id="serial-log"></pre>
   </section>
 
-  <script>
-    const defaultSrc = `/* P0 闪烁；delay 里 i/j 须 volatile，否则可能被优化掉。 */
-#include <8052.h>
-
-static void delay(unsigned int t)
-{
-    volatile unsigned int i, j;
-    for (i = t; i > 0; i--)
-        for (j = 110U; j > 0U; j--)
-            ;
-}
-
-void main(void)
-{
-    while (1) {
-        P0 = 0x00;
-        delay(1000);
-        P0 = 0xff;
-        delay(500);
-    }
-}
-`;
-    document.getElementById("src").value = defaultSrc;
-
-    const btn = document.getElementById("btn");
-    const dl = document.getElementById("dl");
-    const status = document.getElementById("status");
-    const err = document.getElementById("err");
-    const hexPre = document.getElementById("hex");
-    let lastHex = "";
-
-    function showErr(msg) {
-      err.style.display = msg ? "block" : "none";
-      err.textContent = msg || "";
-    }
-
-    btn.addEventListener("click", async () => {
-      showErr("");
-      hexPre.textContent = "编译中…";
-      hexPre.classList.add("hex-empty");
-      dl.disabled = true;
-      lastHex = "";
-      btn.disabled = true;
-      status.textContent = "编译中…";
-
-      try {
-        const r = await fetch("/api/compile", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source: document.getElementById("src").value }),
-        });
-        const data = await r.json();
-        if (!data.ok) {
-          showErr(data.stderr || data.error || "编译失败");
-          hexPre.textContent = "（编译失败）";
-          hexPre.classList.add("hex-empty");
-          status.textContent = "";
-          return;
-        }
-        lastHex = data.hex || "";
-        hexPre.textContent = lastHex || "（无 HEX 输出）";
-        if (lastHex) hexPre.classList.remove("hex-empty");
-        else hexPre.classList.add("hex-empty");
-        dl.disabled = !lastHex;
-        status.textContent = "完成";
-        window.__sdccLastIhx = lastHex;
-        const spc = document.getElementById("serial-program-compiled");
-        if (spc) spc.disabled = !lastHex;
-      } catch (e) {
-        showErr(String(e) + "\n请确认已在本目录运行 python server.py 并用页面上的地址打开（不要用 file://）。");
-        hexPre.textContent = "（请求失败）";
-        hexPre.classList.add("hex-empty");
-        status.textContent = "";
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    dl.addEventListener("click", () => {
-      if (!lastHex) return;
-      const blob = new Blob([lastHex], { type: "text/plain;charset=utf-8" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "main.ihx";
-      a.click();
-      URL.revokeObjectURL(a.href);
-    });
-  </script>
   <script type="module">
     import {
       Stc89WebSerial,
@@ -322,13 +188,16 @@ void main(void)
 
     const serialErase = document.getElementById("serial-erase");
     const serialProgramFile = document.getElementById("serial-program-file");
-    const serialProgramCompiled = document.getElementById("serial-program-compiled");
     const serialHexFile = document.getElementById("serial-hex-file");
     const serialHexName = document.getElementById("serial-hex-name");
     const serialCancel = document.getElementById("serial-cancel");
     const serialStatus = document.getElementById("serial-status");
     const serialLog = document.getElementById("serial-log");
     const serialBaud = document.getElementById("serial-baud");
+    const serialDataBits = document.getElementById("serial-data-bits");
+    const serialParity = document.getElementById("serial-parity");
+    const serialStopBits = document.getElementById("serial-stop-bits");
+    const serialFlow = document.getElementById("serial-flow");
     const serialCodeSize = document.getElementById("serial-code-size");
     const serialDebug = document.getElementById("serial-debug");
     const serialByteLog = document.getElementById("serial-byte-log");
@@ -346,7 +215,6 @@ void main(void)
     if (!webSerialSupported()) {
       serialErase.disabled = true;
       serialProgramFile.disabled = true;
-      serialProgramCompiled.disabled = true;
       serialStatus.textContent = "当前浏览器不支持 Web Serial（请使用 Chrome / Edge 等）。";
     }
 
@@ -367,10 +235,20 @@ void main(void)
       return new Stc89WebSerial({
         baudHandshake: baud,
         baudTransfer: baud,
+        dataBits: Number(serialDataBits.value),
+        stopBits: Number(serialStopBits.value),
+        parity: serialParity.value,
+        flowControl: serialFlow.value,
         debug: serialDebug.checked,
         byteLog: serialByteLog.checked,
         log: logSerial,
       });
+    }
+
+    function unlockButtons() {
+      const ok = webSerialSupported();
+      serialErase.disabled = !ok;
+      serialProgramFile.disabled = !ok;
     }
 
     serialErase.addEventListener("click", async () => {
@@ -379,7 +257,7 @@ void main(void)
 
       if (
         !confirm(
-          "即将通过串口擦除 STC89 程序区，芯片内程序会丢失。请确认 RX/TX/GND 已接好、波特率与冷启动操作无误。是否继续？",
+          "即将通过串口擦除 STC89 程序区，芯片内程序会丢失。请确认 RX/TX/GND 已接好、串口参数与冷启动操作无误。是否继续？",
         )
       ) {
         return;
@@ -388,7 +266,6 @@ void main(void)
       serialLog.textContent = "";
       serialErase.disabled = true;
       serialProgramFile.disabled = true;
-      serialProgramCompiled.disabled = true;
       serialCancel.disabled = false;
       serialStatus.textContent = "进行中…";
 
@@ -418,10 +295,7 @@ void main(void)
         try {
           await isp.disconnect();
         } catch (_) {}
-        serialErase.disabled = false;
-        serialProgramFile.disabled = !webSerialSupported();
-        serialProgramCompiled.disabled =
-          !webSerialSupported() || !window.__sdccLastIhx;
+        unlockButtons();
       }
     });
 
@@ -440,7 +314,7 @@ void main(void)
       }
       if (
         !confirm(
-          `即将通过串口向 STC89 烧写${label}（${bindata.length} 字节），会擦除对应扇区并写入新程序。请确认 RX/TX/GND 已接好、波特率与冷启动操作无误。是否继续？`,
+          `即将通过串口向 STC89 烧写${label}（${bindata.length} 字节），会擦除对应扇区并写入新程序。请确认 RX/TX/GND 已接好、串口参数与冷启动操作无误。是否继续？`,
         )
       ) {
         return;
@@ -448,7 +322,6 @@ void main(void)
       serialLog.textContent = "";
       serialErase.disabled = true;
       serialProgramFile.disabled = true;
-      serialProgramCompiled.disabled = true;
       serialCancel.disabled = false;
       serialStatus.textContent = "进行中…";
 
@@ -480,10 +353,7 @@ void main(void)
         try {
           await isp.disconnect();
         } catch (_) {}
-        serialErase.disabled = false;
-        serialProgramFile.disabled = !webSerialSupported();
-        serialProgramCompiled.disabled =
-          !webSerialSupported() || !window.__sdccLastIhx;
+        unlockButtons();
       }
     }
 
@@ -495,15 +365,6 @@ void main(void)
       }
       const text = await f.text();
       await runBurnTask(text, "所选文件");
-    });
-
-    serialProgramCompiled.addEventListener("click", async () => {
-      const hex = window.__sdccLastIhx;
-      if (!hex) {
-        alert("请先点击「编译」生成 HEX。");
-        return;
-      }
-      await runBurnTask(hex, "当前编译产物");
     });
   </script>
 </body>

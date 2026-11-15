@@ -1,6 +1,6 @@
 # stc89
 
-本仓库提供两套 **STC89 系列** 相关工具，可分开使用，也可配合使用（网页编译出 `main.ihx` 后，用命令行烧写）。
+本仓库提供两套 **STC89 系列** 工具：命令行可擦除、烧写；网页只做擦除和烧写（HEX 用外部编译器生成，例如 SDCC 的 `main.ihx`）。
 
 **版本号**：根目录 **`version.txt`** 一行语义化版本（如 `0.1.0`）。`stc89.py` 与 `web-sdcc` 共用该文件；发布时只改此处即可。
 
@@ -11,8 +11,8 @@
 |---|------------------------|---------------------------|
 | **形态** | 命令行脚本（Python + pyserial） | 本地 HTTP 服务 + 浏览器页面 |
 | **串口** | 本机 COM 口，由参数 `-p` 指定 | 浏览器 **Web Serial** 选端口（Chrome / Edge） |
-| **主要用途** | 读芯片信息、擦除、烧写 HEX/二进制、写选项字 | 浏览器里 **SDCC 编译** 得 `.ihx`；可选 **Web Serial 擦除**（协议与 `-e` 一致） |
-| **依赖** | Python 3.10+、`pyserial` | Python 3、**SDCC**（编译）、Chromium 系浏览器（Web Serial） |
+| **主要用途** | 读芯片信息、擦除、烧写 HEX/二进制、写选项字 | 浏览器里 **Web Serial 擦除 / 烧写**（协议与 `stc89.py` 一致） |
+| **依赖** | Python 3.10+、`pyserial` | Python 3、Chromium 系浏览器（Web Serial） |
 
 ---
 
@@ -81,15 +81,14 @@ python stc89.py -p COM3 -b 19200 -D main.ihx
 
 ---
 
-## 版本二：`web-sdcc/`（浏览器 + SDCC + Web Serial）
+## 版本二：`web-sdcc/`（浏览器 Web Serial 烧写）
 
-目录：`web-sdcc/`（内含 `server.py`、`index.html`、`stc89-serial.js` 等）。
+目录：`web-sdcc/`（`server.py` 只提供页面，`stc89-serial.js` 在浏览器里完成擦除和烧写）。
 
 ### 依赖
 
 - **Python 3**：只用于跑本地 HTTP 服务。
-- **SDCC**：安装后加入 **PATH**，供服务端调用 `sdcc` 编译。
-- **浏览器**：Chrome / Edge 等（**Web Serial** 与 `fetch` 要求 **http(s)**，不能用 `file://` 打开页面）。
+- **浏览器**：Chrome / Edge 等。Web Serial 要求 **http(s)**，不能用 `file://` 打开页面。
 
 ### 如何启动
 
@@ -98,29 +97,20 @@ cd web-sdcc
 python server.py
 ```
 
-终端会打印地址（默认 **`http://127.0.0.1:8765/`**）。用浏览器打开该地址（**不要用** `file://` 直接打开 `index.html`）。
+终端会打印地址（默认 **`http://127.0.0.1:8765/`**）。用浏览器打开该地址。
 
 ### 页面功能
 
-| 区块 | 说明 |
-|------|------|
-| **SDCC 编译** | 编辑 C 源码 → `POST /api/compile` → 本机执行 `sdcc -mmcs51 --model-small --out-fmt-ihx` → 显示 / 下载 `main.ihx`。建议 `#include <8052.h>`，延时循环用 `volatile` 避免被优化。 |
-| **Web Serial 擦除** | 与根目录 `stc89.py -e` 协议一致；可选波特率、未知 Magic 时填写代码区字节数；支持帧调试与 RX/TX 字节日志、「取消等待」等。 |
+- 选择本地 **`.ihx` / `.hex`** 后烧写，或只擦除。未知 Magic 时可填代码区字节数。
+- 串口参数：波特率、数据位、校验、停止位、流控。浏览器不支持的项（5/6 数据位、标记/空格校验、1.5 停止位、软件流控）显示为灰色，不能选。
+- STC89 ISP 请保持 **8 数据位、无校验、1 停止位、无流控**，波特率默认 19200。协议本身不能用来烧其它系列的板子。
+- 调试日志、RX/TX 字节日志、等待 MCU 时可取消。
 
-编译得到的 `main.ihx` 可在仓库根目录用 **版本一** 烧写：
+HEX 仍可用命令行烧写，例如：
 
 ```bash
-cd ..
-python stc89.py -p COM3 -b 19200 web-sdcc/下载保存的main.ihx
+python stc89.py -p COM3 -b 19200 main.ihx
 ```
-
-（路径按你实际保存位置调整。）
-
-### HTTP API（仅编译）
-
-- `POST /api/compile`，`Content-Type: application/json`，body：`{"source": "..."}`  
-- 成功：`{"ok": true, "hex": "...", "stderr": "..."}`  
-- 失败：`{"ok": false, "stderr": "..."}`；非法 JSON 等可能为 `400`
 
 ---
 
